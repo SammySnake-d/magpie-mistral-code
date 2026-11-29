@@ -1,0 +1,28 @@
+README.en.md
+  h_f33e46a035b77c 184-190,201
+README.md
+  h_f33e46a035b77c 178-182,193
+docs/release-notes-v0.1.5.md
+  h_f33e46a035b77c 1-34
+fixtures/fake-vibe-acp.mjs
+  h_f33e46a035b77c 75-79
+package-lock.json
+  h_f33e46a035b77c 3,9
+package.json
+  h_f33e46a035b77c 3
+src/acp/openai.mjs
+  h_f33e46a035b77c 255-258
+test/acp.test.mjs
+  h_f33e46a035b77c 140-217
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ebdf053caf25ddd98bacd347c998d385e594ed0b",
+  "prompts": {},
+  "humans": {
+    "h_f33e46a035b77c": {
+      "author": "Sammy <caxapokrq+sammy@gmail.com>"
+    }
+  }
+}
