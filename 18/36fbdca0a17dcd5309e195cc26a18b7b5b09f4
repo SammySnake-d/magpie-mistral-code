@@ -1,0 +1,22 @@
+.github/workflows/sync-upstream.yml
+  h_f33e46a035b77c 1-112
+scripts/sync-upstream.mjs
+  h_f33e46a035b77c 1-234
+src/billing.mjs
+  h_f33e46a035b77c 77-96,110-111,113,115,128-129,184-188
+test/billing.test.mjs
+  h_f33e46a035b77c 164-186
+test/sync-upstream.test.mjs
+  h_f33e46a035b77c 1-33
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1836fbdca0a17dcd5309e195cc26a18b7b5b09f4",
+  "prompts": {},
+  "humans": {
+    "h_f33e46a035b77c": {
+      "author": "Sammy <caxapokrq+sammy@gmail.com>"
+    }
+  }
+}
