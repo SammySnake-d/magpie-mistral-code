@@ -44,7 +44,6 @@ const DEFAULT_MAX_SESSIONS = 4
 const MAX_TOOL_TEXT_BYTES = 256 * 1024
 const PARK_SETTLE_MS = 150
 const AWAIT_TOOL = 'magpie_await_result'
- const SOFT_REPLAY_NOTE = '<magpie_note>\nThe client rewrote this conversation history (context compaction). The transcript below is the full authoritative history for this session.\n</magpie_note>'
 
 class AcpError extends Error {
   constructor(message, code = 'PROVIDER_ERROR', status = 500) {
@@ -138,7 +137,7 @@ async function waitFor(promise, timeoutMs, signal) {
 }
 
 class Turn {
-  constructor(tag, generation) {
+  constructor(tag, generation, previousUsage = {}) {
     this.tag = tag
     this.generation = generation
     this.events = new Queue()
@@ -149,6 +148,9 @@ class Turn {
     this.produced = false
     this.nextCall = 0
     this.usage = undefined
+    this.previousUsage = previousUsage
+    this.totalUsage = previousUsage
+    this.contextTokens = undefined
     this.aborted = false
   }
 
@@ -169,13 +171,8 @@ class Turn {
     const kind = update.sessionUpdate
     if (kind === 'usage_update') {
       const meta = update._meta && typeof update._meta === 'object' ? update._meta : {}
-      if (typeof meta.promptTokens === 'number' || typeof meta.completionTokens === 'number') {
-        this.usage = {
-          inputTokens: Math.max(Number(this.usage?.inputTokens ?? 0), Number(meta.promptTokens ?? 0)),
-          outputTokens: Math.max(Number(this.usage?.outputTokens ?? 0), Number(meta.completionTokens ?? 0)),
-          cachedReadTokens: Math.max(Number(this.usage?.cachedReadTokens ?? 0), Number(meta.cachedTokens ?? 0)),
-        }
-      }
+      if (Number.isFinite(update.used) && update.used >= 0) this.contextTokens = update.used
+      this.updateUsage({ inputTokens: meta.promptTokens, outputTokens: meta.completionTokens, cachedReadTokens: meta.cachedTokens })
       return
     }
     const text = update.content?.type === 'text' ? String(update.content.text ?? '') : ''
@@ -190,8 +187,24 @@ class Turn {
   }
 
   done(result) {
+    this.updateUsage(result?.usage)
     this.settled = true
-    this.events.push({ kind: 'done', result })
+    this.events.push({ kind: 'done', result: { ...result, usage: this.usage } })
+  }
+
+  updateUsage(usage) {
+    if (!usage) return
+    const total = { ...this.totalUsage }
+    for (const field of ['inputTokens', 'outputTokens', 'cachedReadTokens']) {
+      if (Number.isFinite(usage[field]) && usage[field] >= 0) total[field] = usage[field]
+    }
+    this.totalUsage = total
+    if (this.contextTokens === undefined && total.inputTokens === undefined) return
+    this.usage = {
+      inputTokens: this.contextTokens ?? Math.max(0, (total.inputTokens ?? 0) - (this.previousUsage.inputTokens ?? 0)),
+      outputTokens: Math.max(0, (total.outputTokens ?? 0) - (this.previousUsage.outputTokens ?? 0)),
+      cachedReadTokens: Math.max(0, (total.cachedReadTokens ?? 0) - (this.previousUsage.cachedReadTokens ?? 0)),
+    }
   }
 
   fail(error) {
@@ -384,17 +397,11 @@ export class AcpBridge {
         conv.fingerprint = fingerprint
       }
 
-      if (plan.softRebuild) {
-        conv.fingerprint = fingerprint
-      }
-
-      const blocks = plan.rebuild || plan.softRebuild
+      const blocks = plan.rebuild
         ? [
             {
               type: 'text',
-              text: plan.softRebuild
-                ? `${SOFT_REPLAY_NOTE}\n\n${buildReplayText({ system: split.system, tools: request.tools, serverName: conv.serverName, history: plan.history, input: plan.input })}`
-                : buildReplayText({ system: split.system, tools: request.tools, serverName: conv.serverName, history: plan.history, input: plan.input }),
+              text: buildReplayText({ system: split.system, tools: request.tools, serverName: conv.serverName, history: plan.history, input: plan.input }),
             },
             ...(spec.supportsImages ? promptImages(plan.input) : []),
           ]
@@ -404,7 +411,7 @@ export class AcpBridge {
       conv.knownDigests = split.messages.map(digestMessage)
       conv.issuedIds.clear()
       conv.turn = undefined
-      const turn = new Turn(conv.tag, ++conv.generation)
+      const turn = new Turn(conv.tag, ++conv.generation, conv.totalUsage)
       conv.turn = turn
       this.#prompt(conv, turn, blocks)
       return await this.#response(conv, turn, request, { signal, release, awaitFirst: true })
@@ -473,9 +480,6 @@ export class AcpBridge {
       if (rest.length > 0 && rest.some((message) => message?.role === 'user' || message?.role === 'developer')) {
         return { rebuild: false, input: rest.filter((message) => message?.role === 'user' || message?.role === 'developer') }
       }
-    }
-    if (conv.alive && conv.sessionId && conv.fingerprint === fingerprint) {
-      return { softRebuild: true, ...trailingSplit(messages) }
     }
     return { rebuild: true, ...trailingSplit(messages) }
   }
@@ -581,7 +585,10 @@ export class AcpBridge {
     const peer = conv.peer
     const sessionId = conv.sessionId
     const pending = peer.request('session/prompt', { sessionId, prompt: blocks }).then(
-      (result) => turn.done(result),
+      (result) => {
+        turn.done(result)
+        if (conv.turn === turn) conv.totalUsage = turn.totalUsage
+      },
       (error) => turn.fail(error),
     ).finally(() => {
       if (conv.activePrompt === pending) conv.activePrompt = undefined
@@ -989,7 +996,7 @@ export class AcpBridge {
           conv.issuedIds.add(call.id)
           toolCalls.push(call)
         }
-        return { text, reasoning, toolCalls, park: true, usage }
+        return { text, reasoning, toolCalls, park: true, usage: turn.usage }
       } else if (event.kind === 'done') {
         turn.finished = true
         usage = event.result?.usage
@@ -1004,6 +1011,7 @@ export class AcpBridge {
   #reset(conv) {
     conv.turn?.abandon('The ACP session was reset.')
     conv.turn = undefined
+    conv.totalUsage = undefined
     conv.activePrompt = undefined
     conv.alive = false
     if (conv.tenantKey) {

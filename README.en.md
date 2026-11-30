@@ -1,5 +1,7 @@
 # magpie-mistral-code
 
+ACP usage reports the current context from `usage_update.used`, with output and cache counters converted from session totals to turn deltas. Client history rewrites rebuild the ACP session instead of appending the replacement transcript to stale history. Auto routing is unchanged.
+
 [![CI](https://github.com/SammySnake-d/magpie-mistral-code/actions/workflows/ci.yml/badge.svg)](https://github.com/SammySnake-d/magpie-mistral-code/actions/workflows/ci.yml)
 
 **[中文 → README.md](README.md)**

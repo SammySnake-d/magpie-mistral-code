@@ -63,7 +63,7 @@ test('ACP streams reasoning and text with usage', async () => {
   }
 })
 
-test('ACP replays compacted history into the warm child without a restart', async () => {
+test('ACP replaces the child when the client compacts history', async () => {
   const acp = bridge()
   try {
     const first = await acp.fetch('https://api.mistral.ai/v1/chat/completions', request({
@@ -83,7 +83,7 @@ test('ACP replays compacted history into the warm child without a restart', asyn
       }),
     }))
     assert.equal(compacted.status, 200)
-    assert.match(await compacted.text(), /ok:turn=2/)
+    assert.match(await compacted.text(), /ok:turn=1/)
     assert.equal(acp.stats.live, 1)
     assert.equal(acp.stats.conversations, 1)
 
@@ -93,19 +93,48 @@ test('ACP replays compacted history into the warm child without a restart', asyn
         messages: [
           { role: 'user', content: 'compacted context summary' },
           { role: 'user', content: 'continue after compaction' },
-          { role: 'assistant', content: 'ok:turn=2' },
+          { role: 'assistant', content: 'ok:turn=1' },
           { role: 'user', content: 'next request' },
         ],
       }),
     }))
     assert.equal(third.status, 200)
-    assert.match(await third.text(), /ok:turn=3/)
+    assert.match(await third.text(), /ok:turn=2/)
   } finally {
     await acp.dispose()
   }
 })
 
-test('ACP refuses an oversized replay with 413 and keeps the child warm', async () => {
+test('ACP reports current context and per-turn output instead of session totals', async () => {
+  for (const stream of [true, false]) {
+    const acp = bridge()
+    try {
+      const messages = [{ role: 'user', content: 'TRIGGER_CUMULATIVE_USAGE' }]
+      for (const expected of [20000, 12000]) {
+        const response = await acp.fetch('https://api.mistral.ai/v1/chat/completions', request({
+          session: `usage-${stream}`, payload: payload({ messages, stream }),
+        }))
+        assert.equal(response.status, 200)
+        let usage
+        if (stream) {
+          const text = await response.text()
+          usage = text.split('\n').filter(line => line.startsWith('data: {'))
+            .map(line => JSON.parse(line.slice(6))).find(chunk => chunk.usage)?.usage
+        } else {
+          usage = (await response.json()).usage
+        }
+        assert.equal(usage.prompt_tokens, expected)
+        assert.equal(usage.completion_tokens, 100)
+        assert.equal(usage.prompt_tokens_details.cached_tokens, 1000)
+        messages.push({ role: 'assistant', content: 'OK' }, { role: 'user', content: 'next' })
+      }
+    } finally {
+      await acp.dispose()
+    }
+  }
+})
+
+test('ACP refuses an oversized replay with 413 and can rebuild for a retry', async () => {
   const acp = bridge()
   try {
     const warm = await acp.fetch('https://api.mistral.ai/v1/chat/completions', request({
@@ -138,7 +167,7 @@ test('ACP refuses an oversized replay with 413 and keeps the child warm', async 
       }),
     }))
     assert.equal(retry.status, 200)
-    assert.match(await retry.text(), /ok:turn=2/)
+    assert.match(await retry.text(), /ok:turn=1/)
     assert.equal(acp.stats.live, 1)
   } finally {
     await acp.dispose()
