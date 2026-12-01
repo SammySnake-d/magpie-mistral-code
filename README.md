@@ -75,7 +75,7 @@ vibe-acp --version
 - 每个会话一个 `vibe-acp` 子进程，各自独立的临时 `VIBE_HOME` 与 `config.toml`；会话存储根则按 API key 固定（默认 `~/.magpie-mistral-pool/<keyId>/sessions`，见下一条）。
 - 前缀缓存（[#1](https://github.com/zhuangzm/magpie-mistral-pool/issues/1)）：`vibe-acp` 会把会话存储根派生出的插件路径写进系统提示词，随机路径会让每个新子进程的前缀哈希都变、prompt cache 全 miss。插件按 key 哈希固定 `save_dir`，桥的 MCP server 名同样按 key 派生，跨子进程完全一致；想换成自己的位置就填 `options.sessionsDir`，它是基目录，实际存储根按 key 派生为 `<基目录>/<keyId>/sessions`，多账号互不混用（改了它缓存前缀会换一次，属预期）。
 - Magpie 的工具通过回环 Streamable-HTTP MCP server 暴露给 ACP；工具调用以普通 OpenAI `tool_calls` 回到 Magpie，下一条 `role: tool` 消息送回同一个 ACP 会话。
-- 内置 Vibe 工具（例如 `bash`）一律拒绝，只放行 `run_typescript`、`search_tool_functions` 与会话自身的 MCP 工具。
+- 本地文件与命令工具（`read_file`、`write_file`、`edit`、`bash`）默认放行，和 `exec_command` 桥是同一份机器权限；桥自己的 `run_typescript`、`search_tool_functions` 与会话 MCP 工具照旧可用。只想留桥时把 `options.localTools` 设成 `false`（或 `MAGPIE_VIBE_LOCAL_TOOLS=0`），也可以给逗号分隔的名单只放部分。
 - 工具耗时超过 `relayAfterMs` 时，桥先回一条 `[MAGPIE_RELAY]` 提示并暴露 `magpie_await_result`，模型等待而不用重跑工具。
 
 ## 选项
@@ -98,8 +98,9 @@ vibe-acp --version
 | `firstOutputMs` | 720000 | 首字节预算 |
 | `idleMs` | 300000 | 流式 chunk 之间的空闲预算 |
 | `includeApiSurface` | `false` | 是否放出 `codestral` / `ministral` / `pixtral` |
+| `localTools` | 全部放行 | 子进程里可直接调用的 Vibe 内置工具：`false` 只留桥，`true` / `all` 放行全部，也可写逗号分隔的工具名 |
 
-环境变量：`VIBE_ACP_CMD` 覆盖 `vibe-acp` 命令；`MISTRAL_VIBE_UA` 覆盖 OAuth 登录与 `whoami` 的 User-Agent（默认 `mistral-client-python/Mistral-Vibe/3.1.3`）；`MISTRAL_VIBE_POLL_MS` 覆盖登录轮询间隔；`MISTRAL_VIBE_API_BASE` / `MISTRAL_VIBE_CONSOLE_API` 覆盖 API/Console 基址；`HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY` 参与代理自动探测。
+环境变量：`VIBE_ACP_CMD` 覆盖 `vibe-acp` 命令；`MISTRAL_VIBE_UA` 覆盖 OAuth 登录与 `whoami` 的 User-Agent（默认 `mistral-client-python/Mistral-Vibe/3.1.3`）；`MISTRAL_VIBE_POLL_MS` 覆盖登录轮询间隔；`MISTRAL_VIBE_API_BASE` / `MISTRAL_VIBE_CONSOLE_API` 覆盖 API/Console 基址；`HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY` 参与代理自动探测；`MAGPIE_VIBE_LOCAL_TOOLS` 覆盖 `options.localTools`（默认全部放行，`0` 只留桥）。
 
 ## 登录与 OAuth 429 防护
 

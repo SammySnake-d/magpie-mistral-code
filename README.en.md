@@ -77,7 +77,7 @@ How the bridge works:
 - One `vibe-acp` child per conversation, each with an isolated temporary `VIBE_HOME` and its own `config.toml`. The session storage root is pinned per API key (default `~/.magpie-mistral-pool/<keyId>/sessions`, see the next bullet).
 - Prefix cache ([#1](https://github.com/zhuangzm/magpie-mistral-pool/issues/1)): `vibe-acp` embeds the plugin paths derived from the session storage root in the system prompt, so a random root rotates the prefix hash and misses Mistral's prompt cache on every new child. The plugin pins `save_dir` by key hash and derives the bridge's MCP server name the same way, keeping both identical across children; set `options.sessionsDir` to use your own location — it acts as a base directory and the actual root is derived per key as `<base>/<keyId>/sessions`, so multiple accounts never share it (changing it rotates the prefix once, as expected).
 - Magpie's tools are exposed through a loopback Streamable-HTTP MCP server. Tool calls return to Magpie as normal OpenAI `tool_calls`; the next `role: tool` message is fed back into the same ACP session.
-- Built-in Vibe tools (for example `bash`) are rejected. Only `run_typescript`, `search_tool_functions` and the session's own MCP tools are allowed.
+- Local file and shell tools (`read_file`, `write_file`, `edit`, `bash`) are allowed by default: the same machine access the `exec_command` bridge already gives the model, next to the bridge's `run_typescript`, `search_tool_functions` and the session's own MCP tools. Set `options.localTools` to `false` (or `MAGPIE_VIBE_LOCAL_TOOLS=0`) for a bridge-only surface, or pass a comma-separated list to allow a subset.
 - If a tool takes longer than `relayAfterMs`, the bridge answers with a `[MAGPIE_RELAY]` notice and exposes `magpie_await_result`, so the model waits instead of re-running the tool.
 
 ## Options
@@ -100,8 +100,9 @@ How the bridge works:
 | `firstOutputMs` | 720000 | first-byte budget |
 | `idleMs` | 300000 | idle budget between stream chunks |
 | `includeApiSurface` | `false` | also expose `codestral` / `ministral` / `pixtral` |
+| `localTools` | all allowed | Vibe built-in tools the child may call directly: `false` keeps the bridge only, `true` / `all` allows everything, or a comma-separated list of names |
 
-Environment: `VIBE_ACP_CMD` overrides the `vibe-acp` command; `MISTRAL_VIBE_UA` overrides the User-Agent used during OAuth sign-in and `whoami` (default `mistral-client-python/Mistral-Vibe/3.1.3`); `MISTRAL_VIBE_POLL_MS` overrides the sign-in poll interval; `MISTRAL_VIBE_API_BASE` / `MISTRAL_VIBE_CONSOLE_API` override API/Console bases; `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY` take part in the proxy lookup described under *Proxy*.
+Environment: `VIBE_ACP_CMD` overrides the `vibe-acp` command; `MISTRAL_VIBE_UA` overrides the User-Agent used during OAuth sign-in and `whoami` (default `mistral-client-python/Mistral-Vibe/3.1.3`); `MISTRAL_VIBE_POLL_MS` overrides the sign-in poll interval; `MISTRAL_VIBE_API_BASE` / `MISTRAL_VIBE_CONSOLE_API` override API/Console bases; `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` / `NO_PROXY` take part in the proxy lookup described under *Proxy*; `MAGPIE_VIBE_LOCAL_TOOLS` overrides `options.localTools` (all allowed by default, `0` keeps the bridge only).
 
 ## Sign in & OAuth 429 resilience
 

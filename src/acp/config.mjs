@@ -26,6 +26,29 @@ const THINKING = {
 
 const DEFAULT_THINKING = ['low', 'medium', 'high']
 
+/**
+ * The CLI's own file and shell tools, by the names an ACP session advertises:
+ * `read_file`, `write_file`, `edit` and the single `bash` tool (the child
+ * picks PowerShell or Git Bash from `command_environment`). The harness only
+ * hands a session what `enabled_tools` lists, so leaving them out answers a
+ * model that reaches for `read_file` with "Tool execution denied by approval
+ * policy" -- which reads like a permission problem and sends the model hunting
+ * for a workaround. Magpie already gives the model the same machine access
+ * through its `exec_command` bridge, so allowing them adds no reach. Pass
+ * `localTools: false` (or `MAGPIE_VIBE_LOCAL_TOOLS=0`) to go bridge-only, or a
+ * comma-separated list to expose a subset.
+ */
+const LOCAL_VIBE_TOOLS = ['read_file', 'write_file', 'edit', 'bash']
+
+export function localVibeTools(raw) {
+  if (typeof raw === 'boolean') return raw ? [...LOCAL_VIBE_TOOLS] : []
+  const value = String(raw ?? '').trim()
+  if (!value) return [...LOCAL_VIBE_TOOLS]
+  if (/^(0|false|no|off|none)$/i.test(value)) return []
+  if (/^(1|true|yes|on|all)$/i.test(value)) return ['*']
+  return value.split(',').map((tool) => tool.trim()).filter(Boolean)
+}
+
 export function resolveModelSpec(id) {
   const raw = String(id || 'mistral-medium-latest').trim()
   const known = STATIC_VIBE_MODELS[raw]
@@ -99,6 +122,7 @@ export function prepareVibeHome({
   model,
   effort,
   serverName,
+  localTools: requestedLocalTools,
   sessionsDir = join(vibeHome, 'session-logs'),
   baseUrl = 'https://api.mistral.ai/v1',
   sourceHome = sourceVibeHome(),
@@ -120,10 +144,20 @@ export function prepareVibeHome({
     }
   }
 
+  // The environment wins over the option so an operator can force a surface
+  // without touching plugin settings; an unset (or blank) variable leaves the
+  // option, and its absence, in charge.
+  const envLocalTools = String(process.env.MAGPIE_VIBE_LOCAL_TOOLS ?? '').trim()
+  const localTools = serverName
+    ? localVibeTools(envLocalTools === '' ? requestedLocalTools : envLocalTools)
+    : []
+
   const bridgePrompt = [
     'You are the model backend of a Magpie session. Magpie owns the conversation, tools, and permissions.',
     `Client tools are exposed through \`run_typescript\` as \`tools.${vibeGroupName(serverName)}.<name>(args)\`.`,
-    'Built-in local Vibe tools are disabled and must not be called.',
+    localTools.length > 0
+      ? `Local file and shell tools (${localTools.join(', ')}) are callable directly; prefer a bridge tool when the client exposes an equivalent.`
+      : 'Built-in local Vibe tools are disabled and must not be called.',
     `If a tool returns a [MAGPIE_RELAY] notice, do not call the original tool again; call \`await tools.${vibeGroupName(serverName)}.magpie_await_result({ call_id })\` to wait for it.`,
     'The first prompt may contain <magpie_context>, <magpie_tools> and <magpie_history>. Continue from the latest user or tool input.',
   ].join('\n')
@@ -142,7 +176,7 @@ export function prepareVibeHome({
 
   const spec = resolveModelSpec(model)
   const thinking = resolveEffort(effort, spec.thinkingLevels)
-  const enabledTools = serverName ? [`${serverName}_*`] : ['__magpie_no_tools__']
+  const enabledTools = serverName ? [`${serverName}_*`, ...localTools] : ['__magpie_no_tools__']
 
   const config = [
     `active_model = ${tomlString(spec.id)}`,

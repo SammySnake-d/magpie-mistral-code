@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { AcpBridge } from '../src/acp/runtime.mjs'
-import { buildChildEnv, isVibeAcpAvailable, prepareVibeHome, resolveVibeAcp, stableSessionsDir } from '../src/acp/config.mjs'
+import { buildChildEnv, isVibeAcpAvailable, localVibeTools, prepareVibeHome, resolveVibeAcp, stableSessionsDir } from '../src/acp/config.mjs'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const fake = join(here, '..', 'fixtures', 'fake-vibe-acp.mjs')
@@ -60,6 +60,50 @@ test('ACP streams reasoning and text with usage', async () => {
     assert.match(text, /data: \[DONE\]/)
   } finally {
     await acp.dispose()
+  }
+})
+
+test('localVibeTools reads a boolean, a word, or a list', () => {
+  assert.deepEqual(localVibeTools(true), ['read_file', 'write_file', 'edit', 'bash'])
+  assert.deepEqual(localVibeTools(undefined), ['read_file', 'write_file', 'edit', 'bash'])
+  assert.deepEqual(localVibeTools(false), [])
+  assert.deepEqual(localVibeTools('off'), [])
+  assert.deepEqual(localVibeTools('all'), ['*'])
+  assert.deepEqual(localVibeTools(' read_file , bash '), ['read_file', 'bash'])
+})
+
+test('prepareVibeHome keeps the CLI file and shell tools callable next to the bridge', () => {
+  const vibeHome = join(tmpdir(), 'magpie-acp-local-tools')
+  rmSync(vibeHome, { recursive: true, force: true })
+  const saved = process.env.MAGPIE_VIBE_LOCAL_TOOLS
+  const session = { vibeHome, model: 'mistral-medium-latest', effort: 'high', serverName: 'magpie_deadbeef' }
+  const config = () => readFileSync(join(vibeHome, 'config.toml'), 'utf8')
+  const prompt = () => readFileSync(join(vibeHome, 'prompts', 'magpie_bridge.md'), 'utf8')
+  try {
+    delete process.env.MAGPIE_VIBE_LOCAL_TOOLS
+    prepareVibeHome(session)
+    assert.match(config(), /enabled_tools = \["magpie_deadbeef_\*", "read_file", "write_file", "edit", "bash"\]/)
+    assert.doesNotMatch(prompt(), /must not be called/)
+    assert.match(prompt(), /read_file/)
+
+    prepareVibeHome({ ...session, localTools: false })
+    assert.match(config(), /enabled_tools = \["magpie_deadbeef_\*"\]\n/)
+    assert.match(prompt(), /must not be called/)
+
+    process.env.MAGPIE_VIBE_LOCAL_TOOLS = 'read_file,bash'
+    prepareVibeHome(session)
+    assert.match(config(), /enabled_tools = \["magpie_deadbeef_\*", "read_file", "bash"\]/)
+
+    prepareVibeHome({ ...session, localTools: 'write_file,edit' })
+    assert.match(config(), /enabled_tools = \["magpie_deadbeef_\*", "read_file", "bash"\]/)
+
+    process.env.MAGPIE_VIBE_LOCAL_TOOLS = '0'
+    prepareVibeHome(session)
+    assert.match(config(), /enabled_tools = \["magpie_deadbeef_\*"\]\n/)
+  } finally {
+    if (saved === undefined) delete process.env.MAGPIE_VIBE_LOCAL_TOOLS
+    else process.env.MAGPIE_VIBE_LOCAL_TOOLS = saved
+    rmSync(vibeHome, { recursive: true, force: true })
   }
 })
 
