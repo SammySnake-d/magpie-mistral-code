@@ -149,6 +149,7 @@ class Turn {
     this.produced = false
     this.nextCall = 0
     this.usage = undefined
+    this.contextTokens = undefined
     this.aborted = false
   }
 
@@ -168,6 +169,8 @@ class Turn {
     if (!update || typeof update !== 'object') return
     const kind = update.sessionUpdate
     if (kind === 'usage_update') {
+      // `used` is the session's current context size; `_meta` holds running sums.
+      if (typeof update.used === 'number' && update.used > 0) this.contextTokens = update.used
       const meta = update._meta && typeof update._meta === 'object' ? update._meta : {}
       if (typeof meta.promptTokens === 'number' || typeof meta.completionTokens === 'number') {
         this.usage = {
@@ -767,7 +770,7 @@ export class AcpBridge {
             reasoning: collected.reasoning,
             toolCalls: collected.toolCalls,
             finishReason: 'tool_calls',
-            usage: usageOf(collected.usage),
+            usage: usageOf(collected.usage, turn.contextTokens),
           }))
         }
         conv.turn = undefined
@@ -777,7 +780,7 @@ export class AcpBridge {
           text: collected.text,
           reasoning: collected.reasoning,
           finishReason: 'stop',
-          usage: usageOf(collected.usage),
+          usage: usageOf(collected.usage, turn.contextTokens),
         }))
       }
       return new Response(this.#stream(turn, first, { id, model, signal, release, conv, onFinish: () => {
@@ -810,7 +813,7 @@ export class AcpBridge {
           reasoning: collected.reasoning,
           toolCalls: collected.toolCalls,
           finishReason: 'tool_calls',
-          usage: usageOf(collected.usage),
+          usage: usageOf(collected.usage, turn.contextTokens),
         }))
       }
       conv.turn = undefined
@@ -820,7 +823,7 @@ export class AcpBridge {
         text: collected.text,
         reasoning: collected.reasoning,
         finishReason: 'stop',
-        usage: usageOf(collected.usage),
+        usage: usageOf(collected.usage, turn.contextTokens),
       }))
     }
     return new Response(this.#stream(turn, undefined, { id, model, signal, release, conv, onFinish: () => {
@@ -932,7 +935,7 @@ export class AcpBridge {
             model,
             delta: {},
             finishReason: 'tool_calls',
-            usage: usageOf(turn.usage),
+            usage: usageOf(turn.usage, turn.contextTokens),
           }))
           yield 'data: [DONE]\n\n'
           return
@@ -941,11 +944,11 @@ export class AcpBridge {
           turn.finished = true
           const reason = event.result?.stopReason ?? 'end_turn'
           if (reason === 'end_turn') {
-            yield sse(chunk({ id, model, delta: {}, finishReason: 'stop', usage: usageOf(event.result?.usage) }))
+            yield sse(chunk({ id, model, delta: {}, finishReason: 'stop', usage: usageOf(event.result?.usage, turn.contextTokens) }))
           } else if (reason === 'max_tokens') {
-            yield sse(chunk({ id, model, delta: {}, finishReason: 'length', usage: usageOf(event.result?.usage) }))
+            yield sse(chunk({ id, model, delta: {}, finishReason: 'length', usage: usageOf(event.result?.usage, turn.contextTokens) }))
           } else {
-            yield sse(chunk({ id, model, delta: {}, finishReason: 'stop', usage: usageOf(event.result?.usage) }))
+            yield sse(chunk({ id, model, delta: {}, finishReason: 'stop', usage: usageOf(event.result?.usage, turn.contextTokens) }))
           }
           yield 'data: [DONE]\n\n'
           return

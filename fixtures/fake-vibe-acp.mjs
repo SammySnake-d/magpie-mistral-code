@@ -77,6 +77,25 @@ async function prompt(rpcId, params) {
     return
   }
 
+  if (text.includes('TRIGGER_INFLATED_USAGE')) {
+    // Real vibe: `used` is the live context, `_meta`/result usage are running sums.
+    notify('session/update', {
+      sessionId: 'fake-session',
+      update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'inflated' } },
+    })
+    notify('session/update', {
+      sessionId: 'fake-session',
+      update: {
+        sessionUpdate: 'usage_update',
+        used: 4_000,
+        size: 1_048_576,
+        _meta: { promptTokens: 30_000, completionTokens: 900, cachedTokens: 24_000 },
+      },
+    })
+    send({ id: rpcId, result: { stopReason: 'end_turn', usage: { inputTokens: 30_000, outputTokens: 900, cachedReadTokens: 24_000 } } })
+    return
+  }
+
   if (text.includes('TRIGGER_SLOW')) {
     const slowTurn = ++slowSeq
     const ignoreCancel = text.includes('IGNORE_CANCEL')

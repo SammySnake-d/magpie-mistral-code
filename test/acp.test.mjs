@@ -705,3 +705,28 @@ test('AcpBridge maps spawn ENOENT to ACP_UNAVAILABLE (503)', async () => {
     await acp.dispose()
   }
 })
+
+test('ACP reports the live context size, not vibe running token sums', async () => {
+  const acp = bridge()
+  try {
+    const res = await acp.fetch('https://api.mistral.ai/v1/chat/completions', request({
+      session: 'inflated-1',
+      payload: payload({ stream: false, messages: [{ role: 'user', content: 'TRIGGER_INFLATED_USAGE' }] }),
+    }))
+    assert.equal(res.status, 200)
+    const body = await res.json()
+    assert.equal(body.usage.prompt_tokens, 4_000)
+    assert.equal(body.usage.prompt_tokens_details.cached_tokens, 3_200)
+    assert.equal(body.usage.completion_tokens, 900)
+
+    const streamed = await acp.fetch('https://api.mistral.ai/v1/chat/completions', request({
+      session: 'inflated-2',
+      payload: payload({ messages: [{ role: 'user', content: 'TRIGGER_INFLATED_USAGE' }] }),
+    }))
+    const text = await streamed.text()
+    assert.match(text, /"prompt_tokens":4000/)
+    assert.doesNotMatch(text, /"prompt_tokens":30000/)
+  } finally {
+    await acp.dispose()
+  }
+})
