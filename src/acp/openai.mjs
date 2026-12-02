@@ -283,11 +283,24 @@ export function chunk({ id, model, delta, finishReason = null, usage }) {
   return value
 }
 
-export function usageOf(acpUsage) {
+/**
+ * Vibe's token counters are sums over every LLM step of the session or turn,
+ * not the size of the prompt that was just sent. OpenAI-style clients (Claude
+ * Code through magpie, pi, ...) read `prompt_tokens` as "context in use" and
+ * auto-compact far too early when it is a running sum. When the ACP
+ * `usage_update` carried `used` (vibe's real context size), report that as
+ * `prompt_tokens` and scale the cached share to it.
+ */
+export function usageOf(acpUsage, contextTokens) {
   if (!acpUsage) return undefined
-  const prompt = Number(acpUsage.inputTokens ?? acpUsage.promptTokens ?? 0) || 0
+  let prompt = Number(acpUsage.inputTokens ?? acpUsage.promptTokens ?? 0) || 0
   const completion = Number(acpUsage.outputTokens ?? acpUsage.completionTokens ?? 0) || 0
-  const cached = Number(acpUsage.cachedReadTokens ?? acpUsage.cachedTokens ?? 0) || 0
+  let cached = Number(acpUsage.cachedReadTokens ?? acpUsage.cachedTokens ?? 0) || 0
+  const context = Number(contextTokens) || 0
+  if (context > 0 && prompt > context) {
+    cached = Math.round(context * Math.min(1, cached / prompt))
+    prompt = context
+  }
   return {
     prompt_tokens: prompt,
     completion_tokens: completion,
